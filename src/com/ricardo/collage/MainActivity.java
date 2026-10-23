@@ -54,6 +54,7 @@ public class MainActivity extends Activity {
     private static final String PREFS = "reencuadre_estado";
     private static final String SUFFIX_ENC = "_ENC";
     private static final String SUFFIX_COPY = "_COPIAde";
+    private static final String SUFFIX_COLLAGE = "_COLLAGE";
     private static final String BAD_SUFFIX = "_MALO.txt";
     private static final Pattern WINDOWS_COPY_STEM = Pattern.compile(
             "^(.*?)(?:\\s+-\\s+copia|\\s+copia|_copia)(?:\\s*\\(\\d+\\))?$",
@@ -61,7 +62,7 @@ public class MainActivity extends Activity {
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.7";
+    private static final String APP_VERSION = "v1.8";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
@@ -567,6 +568,7 @@ public class MainActivity extends Activity {
         }
 
         Set<String> windowsCopyPairs = windowsCopyPairs(namesInFolder);
+        Set<String> lowerNamesInFolder = lowerCaseNames(namesInFolder);
 
         for (DocEntry entry : entries) {
             if (DocumentsContract.Document.MIME_TYPE_DIR.equals(entry.mime)) {
@@ -576,28 +578,34 @@ public class MainActivity extends Activity {
 
             if (!isSupportedPhoto(entry.name, entry.mime)) continue;
             String key = relativePath + entry.name;
+            if (outProcessed.contains(key)
+                    || outProcessed.contains(processedKey(key, scanSuffix))) {
+                continue;
+            }
             if (windowsCopyPairs.contains(entry.name.toLowerCase(Locale.ROOT))) {
-                outProcessed.add(processedKey(key, scanSuffix));
+                addProcessedKeys(outProcessed, key, scanSuffix);
                 continue;
             }
             String cleanName = nameWithoutKnownSuffixes(entry.name);
             int cleanDot = cleanName.lastIndexOf('.');
             String cleanStem = cleanDot <= 0 ? cleanName : cleanName.substring(0, cleanDot);
-            boolean hasBad = namesInFolder.contains(cleanStem + BAD_SUFFIX);
+            boolean hasBad = lowerNamesInFolder.contains(
+                    (cleanStem + BAD_SUFFIX).toLowerCase(Locale.ROOT));
 
             boolean hasCopy = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_COPY);
             boolean hasEnc = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_ENC);
+            boolean hasCollage = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_COLLAGE);
             String outName = outputEncName(entry.name, scanSuffix);
-            if (namesInFolder.contains(outName)) {
-                outProcessed.add(processedKey(key, scanSuffix));
+            if (lowerNamesInFolder.contains(outName.toLowerCase(Locale.ROOT))) {
+                addProcessedKeys(outProcessed, key, scanSuffix);
                 hasEnc = true;
             }
             if (hasBad) {
-                outProcessed.add(processedKey(key, scanSuffix));
+                addProcessedKeys(outProcessed, key, scanSuffix);
                 continue;
             }
-            if (hasCopy || hasEnc) {
-                outProcessed.add(processedKey(key, scanSuffix));
+            if (hasCopy || hasEnc || hasCollage) {
+                addProcessedKeys(outProcessed, key, scanSuffix);
                 continue;
             }
 
@@ -1387,14 +1395,30 @@ public class MainActivity extends Activity {
         String expectedStart = (stem + suffix).toLowerCase(Locale.ROOT);
         for (String candidate : namesInFolder) {
             String lower = candidate.toLowerCase(Locale.ROOT);
-            boolean expectedExt = suffix.equals(SUFFIX_ENC)
+            boolean expectedExt = suffix.equals(SUFFIX_ENC) || suffix.equals(SUFFIX_COLLAGE)
                     ? isSupportedImageExtension(lower)
                     : lower.endsWith(ext.toLowerCase(Locale.ROOT));
-            if (lower.startsWith(expectedStart) && expectedExt) {
+            boolean suffixBoundary = lower.length() > expectedStart.length()
+                    && (lower.charAt(expectedStart.length()) == '_'
+                    || lower.charAt(expectedStart.length()) == '.');
+            if (lower.startsWith(expectedStart) && suffixBoundary && expectedExt) {
                 return true;
             }
         }
         return false;
+    }
+
+    private Set<String> lowerCaseNames(Set<String> names) {
+        Set<String> lowerNames = new HashSet<>();
+        for (String name : names) {
+            lowerNames.add(name.toLowerCase(Locale.ROOT));
+        }
+        return lowerNames;
+    }
+
+    private void addProcessedKeys(Set<String> target, String key, String suffix) {
+        target.add(key);
+        target.add(processedKey(key, suffix));
     }
 
     private Set<String> windowsCopyPairs(Set<String> namesInFolder) {
