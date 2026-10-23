@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.8";
+    private static final String APP_VERSION = "v1.13";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
@@ -485,7 +485,10 @@ public class MainActivity extends Activity {
                 final ArrayList<Photo> found = new ArrayList<>();
                 final Set<String> nextProcessed = new HashSet<>(savedProcessed);
                 try {
-                    scanFolder(scanTreeUri, folderDocId, "", found, nextProcessed, scanSuffix);
+                    final ArtifactIndex artifacts = new ArtifactIndex();
+                    indexArtifacts(scanTreeUri, folderDocId, "", artifacts);
+                    final ScanStats stats = new ScanStats();
+                    scanFolder(scanTreeUri, folderDocId, "", found, nextProcessed, scanSuffix, artifacts, stats);
                     sortPhotosNewestFirst(found);
                     mainHandler.post(new Runnable() {
                         @Override
@@ -499,6 +502,14 @@ public class MainActivity extends Activity {
                             index = 0;
                             saveProcessed();
                             showCurrent();
+                            Toast.makeText(MainActivity.this,
+                                    "Pendientes: " + found.size()
+                                            + " | omitidas: " + stats.total()
+                                            + " (memoria " + stats.memory
+                                            + ", MALO " + stats.bad
+                                            + ", editadas " + stats.edited
+                                            + ", copias " + stats.copy + ")",
+                                    Toast.LENGTH_LONG).show();
                         }
                     });
                 } catch (final Exception e) {
@@ -536,7 +547,9 @@ public class MainActivity extends Activity {
             String relativePath,
             ArrayList<Photo> outPhotos,
             Set<String> outProcessed,
-            String scanSuffix) {
+            String scanSuffix,
+            ArtifactIndex artifacts,
+            ScanStats stats) {
         Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
                 scanTreeUri,
                 folderDocId);
@@ -572,7 +585,7 @@ public class MainActivity extends Activity {
 
         for (DocEntry entry : entries) {
             if (DocumentsContract.Document.MIME_TYPE_DIR.equals(entry.mime)) {
-                scanFolder(scanTreeUri, entry.docId, relativePath + entry.name + "/", outPhotos, outProcessed, scanSuffix);
+                scanFolder(scanTreeUri, entry.docId, relativePath + entry.name + "/", outPhotos, outProcessed, scanSuffix, artifacts, stats);
                 continue;
             }
 
@@ -580,10 +593,12 @@ public class MainActivity extends Activity {
             String key = relativePath + entry.name;
             if (outProcessed.contains(key)
                     || outProcessed.contains(processedKey(key, scanSuffix))) {
+                stats.memory++;
                 continue;
             }
             if (windowsCopyPairs.contains(entry.name.toLowerCase(Locale.ROOT))) {
                 addProcessedKeys(outProcessed, key, scanSuffix);
+                stats.copy++;
                 continue;
             }
             String cleanName = nameWithoutKnownSuffixes(entry.name);
@@ -595,6 +610,10 @@ public class MainActivity extends Activity {
             boolean hasCopy = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_COPY);
             boolean hasEnc = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_ENC);
             boolean hasCollage = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_COLLAGE);
+            String baseStem = normalizedStem(entry.name);
+            hasBad = hasBad || artifacts.badStems.contains(baseStem);
+            hasCopy = hasCopy || artifacts.copyStems.contains(baseStem);
+            hasEnc = hasEnc || artifacts.editedStems.contains(baseStem);
             String outName = outputEncName(entry.name, scanSuffix);
             if (lowerNamesInFolder.contains(outName.toLowerCase(Locale.ROOT))) {
                 addProcessedKeys(outProcessed, key, scanSuffix);
@@ -602,10 +621,13 @@ public class MainActivity extends Activity {
             }
             if (hasBad) {
                 addProcessedKeys(outProcessed, key, scanSuffix);
+                stats.bad++;
                 continue;
             }
             if (hasCopy || hasEnc || hasCollage) {
                 addProcessedKeys(outProcessed, key, scanSuffix);
+                if (hasCopy && !hasEnc && !hasCollage) stats.copy++;
+                else stats.edited++;
                 continue;
             }
 
@@ -626,6 +648,53 @@ public class MainActivity extends Activity {
                     hasEnc,
                     hasBad));
         }
+    }
+
+    /** Builds a tree-wide index before filtering. Older versions and PC workflows may
+     * leave the marker/output in a sibling folder, so a one-folder-at-a-time scan loses it. */
+    private void indexArtifacts(Uri scanTreeUri, String folderDocId, String relativePath, ArtifactIndex out) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(scanTreeUri, folderDocId);
+        String[] projection = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = getContentResolver().query(childrenUri, projection, null, null, null)) {
+            if (cursor == null) return;
+            while (cursor.moveToNext()) {
+                String docId = cursor.getString(0);
+                String name = cursor.getString(1);
+                String mime = cursor.getString(2);
+                if (name == null || docId == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    indexArtifacts(scanTreeUri, docId, relativePath + name + "/", out);
+                    continue;
+                }
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.endsWith(BAD_SUFFIX.toLowerCase(Locale.ROOT))) {
+                    String stem = name.substring(0, name.length() - BAD_SUFFIX.length());
+                    out.badStems.add(stem.toLowerCase(Locale.ROOT));
+                }
+                if (lower.contains(SUFFIX_ENC.toLowerCase(Locale.ROOT))
+                        || lower.contains(SUFFIX_COLLAGE.toLowerCase(Locale.ROOT))) {
+                    out.editedStems.add(normalizedStem(name));
+                }
+                if (lower.contains(SUFFIX_COPY.toLowerCase(Locale.ROOT))) {
+                    out.copyStems.add(normalizedStem(name));
+                }
+                String windowsOriginal = originalNameForWindowsCopy(name);
+                if (windowsOriginal != null) {
+                    out.copyStems.add(normalizedStem(windowsOriginal));
+                }
+            }
+        }
+    }
+
+    private String normalizedStem(String name) {
+        String clean = nameWithoutKnownSuffixes(name);
+        int dot = clean.lastIndexOf('.');
+        String stem = dot <= 0 ? clean : clean.substring(0, dot);
+        return stem.trim().toLowerCase(Locale.ROOT);
     }
 
     private void choosePhoto(boolean onlyMarked) {
@@ -1473,6 +1542,23 @@ public class MainActivity extends Activity {
                 .edit()
                 .putStringSet(treeKey, new HashSet<String>(processed))
                 .apply();
+    }
+
+    private static class ArtifactIndex {
+        final Set<String> badStems = new HashSet<>();
+        final Set<String> editedStems = new HashSet<>();
+        final Set<String> copyStems = new HashSet<>();
+    }
+
+    private static class ScanStats {
+        int memory;
+        int bad;
+        int edited;
+        int copy;
+
+        int total() {
+            return memory + bad + edited + copy;
+        }
     }
 
     private static class Photo {
