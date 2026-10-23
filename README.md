@@ -4,7 +4,7 @@
 `7168b9a5803c634a76f526d1b73620e1bbaebdc5187f6f771441c8e07b508beb`
 <!-- app-release:end -->
 
-# Collage Android v1.6
+# Collage Android v1.7
 
 Aplicación Android ligera para recortar fotografías en móvil con proporciones de impresión.
 
@@ -47,6 +47,11 @@ La versión compilada incluida en el repositorio es:
 - Funciona completamente en local.
 - Version visible en pantalla.
 
+## Version 1.7
+
+- Si una foto visible contiene la palabra `copia` en su nombre pero no existe el original correspondiente, se muestra un aviso grande y rojo sobre la imagen.
+- La palabra `copia` queda resaltada en rojo y negrita dentro del nombre de archivo visible.
+
 ## Version 1.6
 
 - Si en la misma carpeta existen una foto original y una copia creada por Windows, por ejemplo `IMG_1234.jpg` y `IMG_1234 - copia.jpg`, ambas quedan fuera de la lista de trabajo.
@@ -60,8 +65,8 @@ La versión compilada incluida en el repositorio es:
 ## Identidad Android
 
 - Paquete: `com.ricardo.collage`
-- Version code: `7`
-- Version name: `1.6`
+- Version code: `8`
+- Version name: `1.7`
 - Android mínimo: API 24
 - Target: API 34
 

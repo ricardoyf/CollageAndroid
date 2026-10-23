@@ -12,12 +12,17 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -56,13 +61,14 @@ public class MainActivity extends Activity {
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.6";
+    private static final String APP_VERSION = "v1.7";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private TextView info;
+    private TextView copyWarning;
     private CropView cropView;
     private Button copyButton;
     private Button badButton;
@@ -118,6 +124,19 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         root.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        copyWarning = new TextView(this);
+        copyWarning.setText("⚠ ESTA FOTO YA CONTIENE COPIA EN EL NOMBRE ⚠");
+        copyWarning.setTextColor(Color.rgb(255, 70, 70));
+        copyWarning.setTextSize(24);
+        copyWarning.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        copyWarning.setGravity(Gravity.CENTER);
+        copyWarning.setPadding(dp(10), dp(12), dp(10), dp(12));
+        copyWarning.setBackgroundColor(Color.rgb(70, 0, 0));
+        copyWarning.setVisibility(View.GONE);
+        root.addView(copyWarning, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -821,6 +840,7 @@ public class MainActivity extends Activity {
     private void showCurrent() {
         if (photos.isEmpty() || index >= photos.size()) {
             cropView.setBitmap(null);
+            updateCopyWarning(null);
             info.setText("No quedan fotos pendientes. La app ahora revisa también subcarpetas. Si falta algo, prueba con DCIM o Camera.");
             return;
         }
@@ -848,11 +868,31 @@ public class MainActivity extends Activity {
     private void updateInfo() {
         if (photos.isEmpty() || index >= photos.size()) return;
         Photo p = photos.get(index);
-        info.setText((index + 1) + "/" + photos.size() + " - " + p.key
-                + " | Restantes: " + (photos.size() - index)
+        String prefix = (index + 1) + "/" + photos.size() + " - ";
+        String suffix = " | Restantes: " + (photos.size() - index)
                 + " | Proporción: " + cropView.aspectLabel()
                 + " | Marcas: " + (marksForPhoto(p).length() > 0 ? marksForPhoto(p) : "sin marca")
-                + " | Giro: " + cropView.rotationLabel());
+                + " | Giro: " + cropView.rotationLabel();
+        SpannableString text = new SpannableString(prefix + p.key + suffix);
+        int fileStart = prefix.length() + Math.max(0, p.key.length() - p.name.length());
+        String lowerName = p.name.toLowerCase(Locale.ROOT);
+        int match = lowerName.indexOf("copia");
+        while (match >= 0) {
+            int start = fileStart + match;
+            int end = start + "copia".length();
+            text.setSpan(new ForegroundColorSpan(Color.RED), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            match = lowerName.indexOf("copia", match + "copia".length());
+        }
+        info.setText(text);
+        updateCopyWarning(p);
+    }
+
+    private void updateCopyWarning(Photo photo) {
+        if (copyWarning == null) return;
+        boolean containsCopy = photo != null
+                && photo.name.toLowerCase(Locale.ROOT).contains("copia");
+        copyWarning.setVisibility(containsCopy ? View.VISIBLE : View.GONE);
     }
 
     private void updateCopySwitch() {
