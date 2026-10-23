@@ -41,6 +41,8 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private static final int REQ_TREE = 17;
@@ -48,10 +50,13 @@ public class MainActivity extends Activity {
     private static final String SUFFIX_ENC = "_ENC";
     private static final String SUFFIX_COPY = "_COPIAde";
     private static final String BAD_SUFFIX = "_MALO.txt";
+    private static final Pattern WINDOWS_COPY_STEM = Pattern.compile(
+            "^(.*?)(?:\\s+-\\s+copia|\\s+copia|_copia)(?:\\s*\\(\\d+\\))?$",
+            Pattern.CASE_INSENSITIVE);
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.11";
+    private static final String APP_VERSION = "v1.6";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
@@ -542,6 +547,8 @@ public class MainActivity extends Activity {
             }
         }
 
+        Set<String> windowsCopyPairs = windowsCopyPairs(namesInFolder);
+
         for (DocEntry entry : entries) {
             if (DocumentsContract.Document.MIME_TYPE_DIR.equals(entry.mime)) {
                 scanFolder(scanTreeUri, entry.docId, relativePath + entry.name + "/", outPhotos, outProcessed, scanSuffix);
@@ -550,6 +557,10 @@ public class MainActivity extends Activity {
 
             if (!isSupportedPhoto(entry.name, entry.mime)) continue;
             String key = relativePath + entry.name;
+            if (windowsCopyPairs.contains(entry.name.toLowerCase(Locale.ROOT))) {
+                outProcessed.add(processedKey(key, scanSuffix));
+                continue;
+            }
             String cleanName = nameWithoutKnownSuffixes(entry.name);
             int cleanDot = cleanName.lastIndexOf('.');
             String cleanStem = cleanDot <= 0 ? cleanName : cleanName.substring(0, cleanDot);
@@ -1344,6 +1355,37 @@ public class MainActivity extends Activity {
             }
         }
         return false;
+    }
+
+    private Set<String> windowsCopyPairs(Set<String> namesInFolder) {
+        Set<String> lowerNames = new HashSet<>();
+        Set<String> pairs = new HashSet<>();
+        for (String name : namesInFolder) {
+            lowerNames.add(name.toLowerCase(Locale.ROOT));
+        }
+        for (String copyName : namesInFolder) {
+            String originalName = originalNameForWindowsCopy(copyName);
+            if (originalName == null) continue;
+            String copyLower = copyName.toLowerCase(Locale.ROOT);
+            String originalLower = originalName.toLowerCase(Locale.ROOT);
+            if (lowerNames.contains(originalLower)) {
+                pairs.add(originalLower);
+                pairs.add(copyLower);
+            }
+        }
+        return pairs;
+    }
+
+    private String originalNameForWindowsCopy(String name) {
+        if (name == null) return null;
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0 || dot >= name.length() - 1) return null;
+        String stem = name.substring(0, dot);
+        Matcher matcher = WINDOWS_COPY_STEM.matcher(stem);
+        if (!matcher.matches()) return null;
+        String originalStem = matcher.group(1).trim();
+        if (originalStem.isEmpty()) return null;
+        return originalStem + name.substring(dot);
     }
 
     private boolean isSupportedImageExtension(String lowerName) {
