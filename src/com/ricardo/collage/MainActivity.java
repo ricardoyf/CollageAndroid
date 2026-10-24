@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.14";
+    private static final String APP_VERSION = "v1.15";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
@@ -477,7 +477,7 @@ public class MainActivity extends Activity {
         history.clear();
         index = 0;
         info.setText("Leyendo carpeta Camera/fotos... puedes esperar unos segundos si hay muchas imágenes.");
-        cropView.setAspectRatio(currentAspectRatio(), ratioLabel);
+        applyCurrentRatioToCropView();
 
         new Thread(new Runnable() {
             @Override
