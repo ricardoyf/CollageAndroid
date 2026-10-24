@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.13";
+    private static final String APP_VERSION = "v1.14";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
@@ -673,14 +673,15 @@ public class MainActivity extends Activity {
                 String lower = name.toLowerCase(Locale.ROOT);
                 if (lower.endsWith(BAD_SUFFIX.toLowerCase(Locale.ROOT))) {
                     String stem = name.substring(0, name.length() - BAD_SUFFIX.length());
-                    out.badStems.add(stem.toLowerCase(Locale.ROOT));
+                    out.badStems.add(canonicalStem(stem));
                 }
-                if (lower.contains(SUFFIX_ENC.toLowerCase(Locale.ROOT))
-                        || lower.contains(SUFFIX_COLLAGE.toLowerCase(Locale.ROOT))) {
-                    out.editedStems.add(normalizedStem(name));
+                String artifactStem = stemBeforeArtifactMarker(name);
+                if (artifactStem != null && (lower.contains(SUFFIX_ENC.toLowerCase(Locale.ROOT))
+                        || lower.contains(SUFFIX_COLLAGE.toLowerCase(Locale.ROOT)))) {
+                    out.editedStems.add(canonicalStem(artifactStem));
                 }
-                if (lower.contains(SUFFIX_COPY.toLowerCase(Locale.ROOT))) {
-                    out.copyStems.add(normalizedStem(name));
+                if (artifactStem != null && lower.contains(SUFFIX_COPY.toLowerCase(Locale.ROOT))) {
+                    out.copyStems.add(canonicalStem(artifactStem));
                 }
                 String windowsOriginal = originalNameForWindowsCopy(name);
                 if (windowsOriginal != null) {
@@ -694,7 +695,31 @@ public class MainActivity extends Activity {
         String clean = nameWithoutKnownSuffixes(name);
         int dot = clean.lastIndexOf('.');
         String stem = dot <= 0 ? clean : clean.substring(0, dot);
-        return stem.trim().toLowerCase(Locale.ROOT);
+        return canonicalStem(stem);
+    }
+
+    /**
+     * Returns the original stem represented by any historic output name.  Older
+     * releases did not always put the ratio at the very end, so relying on one
+     * strict suffix regex can leave thousands of already reviewed originals in
+     * the pending list.  The first explicit app marker is the unambiguous split.
+     */
+    private String stemBeforeArtifactMarker(String name) {
+        if (name == null) return null;
+        int dot = name.lastIndexOf('.');
+        String stem = dot <= 0 ? name : name.substring(0, dot);
+        String lower = stem.toLowerCase(Locale.ROOT);
+        int split = -1;
+        String[] markers = {"_enc", "_collage", "_copiade"};
+        for (String marker : markers) {
+            int found = lower.indexOf(marker);
+            if (found > 0 && (split < 0 || found < split)) split = found;
+        }
+        return split > 0 ? stem.substring(0, split) : null;
+    }
+
+    private String canonicalStem(String stem) {
+        return stem == null ? "" : stem.trim().toLowerCase(Locale.ROOT);
     }
 
     private void choosePhoto(boolean onlyMarked) {
