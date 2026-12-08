@@ -12,12 +12,17 @@ import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Typeface;
 import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -41,23 +46,30 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private static final int REQ_TREE = 17;
     private static final String PREFS = "reencuadre_estado";
     private static final String SUFFIX_ENC = "_ENC";
     private static final String SUFFIX_COPY = "_COPIAde";
+    private static final String SUFFIX_COLLAGE = "_COLLAGE";
     private static final String BAD_SUFFIX = "_MALO.txt";
+    private static final Pattern WINDOWS_COPY_STEM = Pattern.compile(
+            "^(.*?)(?:\\s+-\\s+copia|\\s+copia|_copia)(?:\\s*\\(\\d+\\))?$",
+            Pattern.CASE_INSENSITIVE);
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.11";
+    private static final String APP_VERSION = "v1.15";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private TextView info;
+    private TextView copyWarning;
     private CropView cropView;
     private Button copyButton;
     private Button badButton;
@@ -113,6 +125,19 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         root.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        copyWarning = new TextView(this);
+        copyWarning.setText("⚠ ESTA FOTO YA CONTIENE COPIA EN EL NOMBRE ⚠");
+        copyWarning.setTextColor(Color.rgb(255, 70, 70));
+        copyWarning.setTextSize(24);
+        copyWarning.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        copyWarning.setGravity(Gravity.CENTER);
+        copyWarning.setPadding(dp(10), dp(12), dp(10), dp(12));
+        copyWarning.setBackgroundColor(Color.rgb(70, 0, 0));
+        copyWarning.setVisibility(View.GONE);
+        root.addView(copyWarning, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
@@ -452,7 +477,7 @@ public class MainActivity extends Activity {
         history.clear();
         index = 0;
         info.setText("Leyendo carpeta Camera/fotos... puedes esperar unos segundos si hay muchas imágenes.");
-        cropView.setAspectRatio(currentAspectRatio(), ratioLabel);
+        applyCurrentRatioToCropView();
 
         new Thread(new Runnable() {
             @Override
@@ -460,7 +485,10 @@ public class MainActivity extends Activity {
                 final ArrayList<Photo> found = new ArrayList<>();
                 final Set<String> nextProcessed = new HashSet<>(savedProcessed);
                 try {
-                    scanFolder(scanTreeUri, folderDocId, "", found, nextProcessed, scanSuffix);
+                    final ArtifactIndex artifacts = new ArtifactIndex();
+                    indexArtifacts(scanTreeUri, folderDocId, "", artifacts);
+                    final ScanStats stats = new ScanStats();
+                    scanFolder(scanTreeUri, folderDocId, "", found, nextProcessed, scanSuffix, artifacts, stats);
                     sortPhotosNewestFirst(found);
                     mainHandler.post(new Runnable() {
                         @Override
@@ -474,6 +502,14 @@ public class MainActivity extends Activity {
                             index = 0;
                             saveProcessed();
                             showCurrent();
+                            Toast.makeText(MainActivity.this,
+                                    "Pendientes: " + found.size()
+                                            + " | omitidas: " + stats.total()
+                                            + " (memoria " + stats.memory
+                                            + ", MALO " + stats.bad
+                                            + ", editadas " + stats.edited
+                                            + ", copias " + stats.copy + ")",
+                                    Toast.LENGTH_LONG).show();
                         }
                     });
                 } catch (final Exception e) {
@@ -511,7 +547,9 @@ public class MainActivity extends Activity {
             String relativePath,
             ArrayList<Photo> outPhotos,
             Set<String> outProcessed,
-            String scanSuffix) {
+            String scanSuffix,
+            ArtifactIndex artifacts,
+            ScanStats stats) {
         Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
                 scanTreeUri,
                 folderDocId);
@@ -542,32 +580,54 @@ public class MainActivity extends Activity {
             }
         }
 
+        Set<String> windowsCopyPairs = windowsCopyPairs(namesInFolder);
+        Set<String> lowerNamesInFolder = lowerCaseNames(namesInFolder);
+
         for (DocEntry entry : entries) {
             if (DocumentsContract.Document.MIME_TYPE_DIR.equals(entry.mime)) {
-                scanFolder(scanTreeUri, entry.docId, relativePath + entry.name + "/", outPhotos, outProcessed, scanSuffix);
+                scanFolder(scanTreeUri, entry.docId, relativePath + entry.name + "/", outPhotos, outProcessed, scanSuffix, artifacts, stats);
                 continue;
             }
 
             if (!isSupportedPhoto(entry.name, entry.mime)) continue;
             String key = relativePath + entry.name;
+            if (outProcessed.contains(key)
+                    || outProcessed.contains(processedKey(key, scanSuffix))) {
+                stats.memory++;
+                continue;
+            }
+            if (windowsCopyPairs.contains(entry.name.toLowerCase(Locale.ROOT))) {
+                addProcessedKeys(outProcessed, key, scanSuffix);
+                stats.copy++;
+                continue;
+            }
             String cleanName = nameWithoutKnownSuffixes(entry.name);
             int cleanDot = cleanName.lastIndexOf('.');
             String cleanStem = cleanDot <= 0 ? cleanName : cleanName.substring(0, cleanDot);
-            boolean hasBad = namesInFolder.contains(cleanStem + BAD_SUFFIX);
+            boolean hasBad = lowerNamesInFolder.contains(
+                    (cleanStem + BAD_SUFFIX).toLowerCase(Locale.ROOT));
 
             boolean hasCopy = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_COPY);
             boolean hasEnc = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_ENC);
+            boolean hasCollage = hasSuffixedVersion(entry.name, namesInFolder, SUFFIX_COLLAGE);
+            String baseStem = normalizedStem(entry.name);
+            hasBad = hasBad || artifacts.badStems.contains(baseStem);
+            hasCopy = hasCopy || artifacts.copyStems.contains(baseStem);
+            hasEnc = hasEnc || artifacts.editedStems.contains(baseStem);
             String outName = outputEncName(entry.name, scanSuffix);
-            if (namesInFolder.contains(outName)) {
-                outProcessed.add(processedKey(key, scanSuffix));
+            if (lowerNamesInFolder.contains(outName.toLowerCase(Locale.ROOT))) {
+                addProcessedKeys(outProcessed, key, scanSuffix);
                 hasEnc = true;
             }
             if (hasBad) {
-                outProcessed.add(processedKey(key, scanSuffix));
+                addProcessedKeys(outProcessed, key, scanSuffix);
+                stats.bad++;
                 continue;
             }
-            if (hasCopy || hasEnc) {
-                outProcessed.add(processedKey(key, scanSuffix));
+            if (hasCopy || hasEnc || hasCollage) {
+                addProcessedKeys(outProcessed, key, scanSuffix);
+                if (hasCopy && !hasEnc && !hasCollage) stats.copy++;
+                else stats.edited++;
                 continue;
             }
 
@@ -588,6 +648,78 @@ public class MainActivity extends Activity {
                     hasEnc,
                     hasBad));
         }
+    }
+
+    /** Builds a tree-wide index before filtering. Older versions and PC workflows may
+     * leave the marker/output in a sibling folder, so a one-folder-at-a-time scan loses it. */
+    private void indexArtifacts(Uri scanTreeUri, String folderDocId, String relativePath, ArtifactIndex out) {
+        Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(scanTreeUri, folderDocId);
+        String[] projection = {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+        };
+        try (Cursor cursor = getContentResolver().query(childrenUri, projection, null, null, null)) {
+            if (cursor == null) return;
+            while (cursor.moveToNext()) {
+                String docId = cursor.getString(0);
+                String name = cursor.getString(1);
+                String mime = cursor.getString(2);
+                if (name == null || docId == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    indexArtifacts(scanTreeUri, docId, relativePath + name + "/", out);
+                    continue;
+                }
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (lower.endsWith(BAD_SUFFIX.toLowerCase(Locale.ROOT))) {
+                    String stem = name.substring(0, name.length() - BAD_SUFFIX.length());
+                    out.badStems.add(canonicalStem(stem));
+                }
+                String artifactStem = stemBeforeArtifactMarker(name);
+                if (artifactStem != null && (lower.contains(SUFFIX_ENC.toLowerCase(Locale.ROOT))
+                        || lower.contains(SUFFIX_COLLAGE.toLowerCase(Locale.ROOT)))) {
+                    out.editedStems.add(canonicalStem(artifactStem));
+                }
+                if (artifactStem != null && lower.contains(SUFFIX_COPY.toLowerCase(Locale.ROOT))) {
+                    out.copyStems.add(canonicalStem(artifactStem));
+                }
+                String windowsOriginal = originalNameForWindowsCopy(name);
+                if (windowsOriginal != null) {
+                    out.copyStems.add(normalizedStem(windowsOriginal));
+                }
+            }
+        }
+    }
+
+    private String normalizedStem(String name) {
+        String clean = nameWithoutKnownSuffixes(name);
+        int dot = clean.lastIndexOf('.');
+        String stem = dot <= 0 ? clean : clean.substring(0, dot);
+        return canonicalStem(stem);
+    }
+
+    /**
+     * Returns the original stem represented by any historic output name.  Older
+     * releases did not always put the ratio at the very end, so relying on one
+     * strict suffix regex can leave thousands of already reviewed originals in
+     * the pending list.  The first explicit app marker is the unambiguous split.
+     */
+    private String stemBeforeArtifactMarker(String name) {
+        if (name == null) return null;
+        int dot = name.lastIndexOf('.');
+        String stem = dot <= 0 ? name : name.substring(0, dot);
+        String lower = stem.toLowerCase(Locale.ROOT);
+        int split = -1;
+        String[] markers = {"_enc", "_collage", "_copiade"};
+        for (String marker : markers) {
+            int found = lower.indexOf(marker);
+            if (found > 0 && (split < 0 || found < split)) split = found;
+        }
+        return split > 0 ? stem.substring(0, split) : null;
+    }
+
+    private String canonicalStem(String stem) {
+        return stem == null ? "" : stem.trim().toLowerCase(Locale.ROOT);
     }
 
     private void choosePhoto(boolean onlyMarked) {
@@ -810,6 +942,7 @@ public class MainActivity extends Activity {
     private void showCurrent() {
         if (photos.isEmpty() || index >= photos.size()) {
             cropView.setBitmap(null);
+            updateCopyWarning(null);
             info.setText("No quedan fotos pendientes. La app ahora revisa también subcarpetas. Si falta algo, prueba con DCIM o Camera.");
             return;
         }
@@ -837,11 +970,31 @@ public class MainActivity extends Activity {
     private void updateInfo() {
         if (photos.isEmpty() || index >= photos.size()) return;
         Photo p = photos.get(index);
-        info.setText((index + 1) + "/" + photos.size() + " - " + p.key
-                + " | Restantes: " + (photos.size() - index)
+        String prefix = (index + 1) + "/" + photos.size() + " - ";
+        String suffix = " | Restantes: " + (photos.size() - index)
                 + " | Proporción: " + cropView.aspectLabel()
                 + " | Marcas: " + (marksForPhoto(p).length() > 0 ? marksForPhoto(p) : "sin marca")
-                + " | Giro: " + cropView.rotationLabel());
+                + " | Giro: " + cropView.rotationLabel();
+        SpannableString text = new SpannableString(prefix + p.key + suffix);
+        int fileStart = prefix.length() + Math.max(0, p.key.length() - p.name.length());
+        String lowerName = p.name.toLowerCase(Locale.ROOT);
+        int match = lowerName.indexOf("copia");
+        while (match >= 0) {
+            int start = fileStart + match;
+            int end = start + "copia".length();
+            text.setSpan(new ForegroundColorSpan(Color.RED), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new StyleSpan(Typeface.BOLD), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            match = lowerName.indexOf("copia", match + "copia".length());
+        }
+        info.setText(text);
+        updateCopyWarning(p);
+    }
+
+    private void updateCopyWarning(Photo photo) {
+        if (copyWarning == null) return;
+        boolean containsCopy = photo != null
+                && photo.name.toLowerCase(Locale.ROOT).contains("copia");
+        copyWarning.setVisibility(containsCopy ? View.VISIBLE : View.GONE);
     }
 
     private void updateCopySwitch() {
@@ -1336,14 +1489,61 @@ public class MainActivity extends Activity {
         String expectedStart = (stem + suffix).toLowerCase(Locale.ROOT);
         for (String candidate : namesInFolder) {
             String lower = candidate.toLowerCase(Locale.ROOT);
-            boolean expectedExt = suffix.equals(SUFFIX_ENC)
+            boolean expectedExt = suffix.equals(SUFFIX_ENC) || suffix.equals(SUFFIX_COLLAGE)
                     ? isSupportedImageExtension(lower)
                     : lower.endsWith(ext.toLowerCase(Locale.ROOT));
-            if (lower.startsWith(expectedStart) && expectedExt) {
+            boolean suffixBoundary = lower.length() > expectedStart.length()
+                    && (lower.charAt(expectedStart.length()) == '_'
+                    || lower.charAt(expectedStart.length()) == '.');
+            if (lower.startsWith(expectedStart) && suffixBoundary && expectedExt) {
                 return true;
             }
         }
         return false;
+    }
+
+    private Set<String> lowerCaseNames(Set<String> names) {
+        Set<String> lowerNames = new HashSet<>();
+        for (String name : names) {
+            lowerNames.add(name.toLowerCase(Locale.ROOT));
+        }
+        return lowerNames;
+    }
+
+    private void addProcessedKeys(Set<String> target, String key, String suffix) {
+        target.add(key);
+        target.add(processedKey(key, suffix));
+    }
+
+    private Set<String> windowsCopyPairs(Set<String> namesInFolder) {
+        Set<String> lowerNames = new HashSet<>();
+        Set<String> pairs = new HashSet<>();
+        for (String name : namesInFolder) {
+            lowerNames.add(name.toLowerCase(Locale.ROOT));
+        }
+        for (String copyName : namesInFolder) {
+            String originalName = originalNameForWindowsCopy(copyName);
+            if (originalName == null) continue;
+            String copyLower = copyName.toLowerCase(Locale.ROOT);
+            String originalLower = originalName.toLowerCase(Locale.ROOT);
+            if (lowerNames.contains(originalLower)) {
+                pairs.add(originalLower);
+                pairs.add(copyLower);
+            }
+        }
+        return pairs;
+    }
+
+    private String originalNameForWindowsCopy(String name) {
+        if (name == null) return null;
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0 || dot >= name.length() - 1) return null;
+        String stem = name.substring(0, dot);
+        Matcher matcher = WINDOWS_COPY_STEM.matcher(stem);
+        if (!matcher.matches()) return null;
+        String originalStem = matcher.group(1).trim();
+        if (originalStem.isEmpty()) return null;
+        return originalStem + name.substring(dot);
     }
 
     private boolean isSupportedImageExtension(String lowerName) {
@@ -1367,6 +1567,23 @@ public class MainActivity extends Activity {
                 .edit()
                 .putStringSet(treeKey, new HashSet<String>(processed))
                 .apply();
+    }
+
+    private static class ArtifactIndex {
+        final Set<String> badStems = new HashSet<>();
+        final Set<String> editedStems = new HashSet<>();
+        final Set<String> copyStems = new HashSet<>();
+    }
+
+    private static class ScanStats {
+        int memory;
+        int bad;
+        int edited;
+        int copy;
+
+        int total() {
+            return memory + bad + edited + copy;
+        }
     }
 
     private static class Photo {

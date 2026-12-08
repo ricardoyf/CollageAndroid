@@ -4,7 +4,7 @@
 `7168b9a5803c634a76f526d1b73620e1bbaebdc5187f6f771441c8e07b508beb`
 <!-- app-release:end -->
 
-# Collage Android v1.5
+# Collage Android v1.15
 
 Aplicación Android ligera para recortar fotografías en móvil con proporciones de impresión.
 
@@ -47,6 +47,37 @@ La versión compilada incluida en el repositorio es:
 - Funciona completamente en local.
 - Version visible en pantalla.
 
+## Version 1.15
+
+- Al iniciar la aplicación, la proporción `Libre` queda aplicada realmente desde el primer momento.
+- La interfaz y el estado interno ya no pueden quedar desalineados mostrando `Libre` mientras se usa la proporción 15x10.
+
+## Version 1.14
+
+- Reconoce también resultados históricos generados por versiones anteriores para no volver a ofrecer sus originales como pendientes.
+
+## Version 1.13
+
+- Reconstruye las marcas de fotos procesadas recorriendo todo el árbol de carpetas seleccionado.
+
+## Version 1.8
+
+- El escáner vuelve a utilizar correctamente el registro interno de fotos procesadas.
+- Reconstruye el estado desde los archivos que ya existen en cada carpeta: `_MALO.txt`, `_ENC`, `_COPIAde`, copias de Windows y antiguos `_COLLAGE`.
+- Las comparaciones de marcadores se hacen sin distinguir mayúsculas y minúsculas.
+- La carpeta pasa a ser la fuente de verdad para no repetir trabajo después de reinstalar la aplicación.
+
+## Version 1.7
+
+- Si una foto visible contiene la palabra `copia` en su nombre pero no existe el original correspondiente, se muestra un aviso grande y rojo sobre la imagen.
+- La palabra `copia` queda resaltada en rojo y negrita dentro del nombre de archivo visible.
+
+## Version 1.6
+
+- Si en la misma carpeta existen una foto original y una copia creada por Windows, por ejemplo `IMG_1234.jpg` y `IMG_1234 - copia.jpg`, ambas quedan fuera de la lista de trabajo.
+- Reconoce también copias numeradas como `IMG_1234 - copia (2).jpg`.
+- La palabra `copia` por sí sola no basta: la exclusión solo se activa cuando existe el original correspondiente.
+
 ## Version 1.5
 
 - Al escanear, Collage ya no muestra fotos originales que tengan una marca `ENC` o `COPIAde` en la misma carpeta.
@@ -54,8 +85,8 @@ La versión compilada incluida en el repositorio es:
 ## Identidad Android
 
 - Paquete: `com.ricardo.collage`
-- Version code: `6`
-- Version name: `1.5`
+- Version code: `16`
+- Version name: `1.15`
 - Android mínimo: API 24
 - Target: API 34
 
