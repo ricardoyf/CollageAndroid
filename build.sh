@@ -3,8 +3,8 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
-BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-35.0.0}"
-ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-34}"
+BUILD_TOOLS_VERSION="${BUILD_TOOLS_VERSION:-36.0.0}"
+ANDROID_PLATFORM="${ANDROID_PLATFORM:-android-35}"
 
 if [[ -z "$SDK_DIR" ]]; then
   echo "Define ANDROID_SDK_ROOT o ANDROID_HOME." >&2
@@ -14,10 +14,7 @@ fi
 TOOLS_DIR="$SDK_DIR/build-tools/$BUILD_TOOLS_VERSION"
 ANDROID_JAR="$SDK_DIR/platforms/$ANDROID_PLATFORM/android.jar"
 BUILD_DIR="$PROJECT_DIR/build"
-KEYSTORE="${KEYSTORE_PATH:-$PROJECT_DIR/.local/debug.keystore}"
-APK="$BUILD_DIR/collage.apk"
-
-for required in aapt d8 zipalign apksigner; do
+for required in aapt d8 zipalign; do
   if [[ ! -x "$TOOLS_DIR/$required" ]]; then
     echo "Falta $TOOLS_DIR/$required" >&2
     exit 1
@@ -25,17 +22,12 @@ for required in aapt d8 zipalign apksigner; do
 done
 
 if [[ ! -f "$ANDROID_JAR" ]]; then
-  LATEST_PLATFORM="$(find "$SDK_DIR/platforms" -mindepth 2 -maxdepth 2 -type f -name android.jar -printf '%h\n' | sort -V | tail -n 1)"
-  ANDROID_JAR="$LATEST_PLATFORM/android.jar"
-fi
-
-if [[ ! -f "$ANDROID_JAR" ]]; then
   echo "No se encontró android.jar en $SDK_DIR/platforms" >&2
   exit 1
 fi
 
 rm -rf "$BUILD_DIR"
-mkdir -p "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$(dirname "$KEYSTORE")"
+mkdir -p "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex"
 
 "$TOOLS_DIR/aapt" package \
   -f \
@@ -45,18 +37,21 @@ mkdir -p "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$(dirname "$KEY
   -S "$PROJECT_DIR/res" \
   -I "$ANDROID_JAR"
 
+mapfile -d '' -t sources < <(find "$PROJECT_DIR/src" "$BUILD_DIR/gen" -name '*.java' -print0 | LC_ALL=C sort -z)
 javac \
   -encoding UTF-8 \
   -source 8 \
   -target 8 \
-  -bootclasspath "$ANDROID_JAR" \
+  -bootclasspath "$ANDROID_JAR:$TOOLS_DIR/core-lambda-stubs.jar" \
   -d "$BUILD_DIR/classes" \
-  $(find "$PROJECT_DIR/src" "$BUILD_DIR/gen" -name '*.java')
+  "${sources[@]}"
 
+mapfile -d '' -t classes < <(find "$BUILD_DIR/classes" -name '*.class' -print0 | LC_ALL=C sort -z)
 "$TOOLS_DIR/d8" \
+  --lib "$ANDROID_JAR" \
   --min-api 24 \
   --output "$BUILD_DIR/dex" \
-  $(find "$BUILD_DIR/classes" -name '*.class')
+  "${classes[@]}"
 
 "$TOOLS_DIR/aapt" package \
   -f \
@@ -66,31 +61,19 @@ javac \
   -F "$BUILD_DIR/unsigned.apk" \
   "$BUILD_DIR/dex"
 
+python3 - "$BUILD_DIR" <<'PYZIP'
+import sys, zipfile
+from pathlib import Path
+d = Path(sys.argv[1])
+with zipfile.ZipFile(d/'unsigned.apk') as src, zipfile.ZipFile(d/'canonical.apk','w') as dst:
+    for name in sorted(src.namelist()):
+        info = zipfile.ZipInfo(name)
+        info.compress_type = src.getinfo(name).compress_type
+        dst.writestr(info, src.read(name))
+PYZIP
 "$TOOLS_DIR/zipalign" \
   -f \
   4 \
-  "$BUILD_DIR/unsigned.apk" \
-  "$BUILD_DIR/aligned.apk"
+  "$BUILD_DIR/canonical.apk" \
+  "$BUILD_DIR/Collage-v1.16-unsigned.apk"
 
-if [[ ! -f "$KEYSTORE" ]]; then
-  keytool \
-    -genkeypair \
-    -keystore "$KEYSTORE" \
-    -storepass android \
-    -keypass android \
-    -alias androiddebugkey \
-    -keyalg RSA \
-    -keysize 2048 \
-    -validity 10000 \
-    -dname "CN=Android Debug,O=Android,C=US"
-fi
-
-"$TOOLS_DIR/apksigner" sign \
-  --ks "$KEYSTORE" \
-  --ks-pass pass:android \
-  --key-pass pass:android \
-  --out "$APK" \
-  "$BUILD_DIR/aligned.apk"
-
-"$TOOLS_DIR/apksigner" verify --verbose "$APK"
-echo "$APK"

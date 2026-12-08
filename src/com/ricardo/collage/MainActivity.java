@@ -62,7 +62,7 @@ public class MainActivity extends Activity {
     private static final int MAX_BITMAP_SIDE = 4096;
     private static final int JPEG_QUALITY = 95;
     private static final int PRINT_DPI = 300;
-    private static final String APP_VERSION = "v1.15";
+    private static final String APP_VERSION = "v1.16";
 
     private final ArrayList<Photo> photos = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
@@ -89,12 +89,20 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         buildUi();
+        ExifGps.askOnce(this);
         Uri saved = getSavedTree();
         if (saved != null) {
             loadFolder(saved);
         } else {
             info.setText("Pulsa Carpeta y elige DCIM, Camera o la carpeta donde estén las fotos. Elige proporción antes de guardar.");
         }
+    }
+
+    private android.widget.CheckBox copyGpsBox;
+
+    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        ExifGps.permissionResult(this, code, results, copyGpsBox);
     }
 
     private void buildUi() {
@@ -347,6 +355,8 @@ public class MainActivity extends Activity {
         controls.addView(rotateBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        copyGpsBox = ExifGps.createToggle(this);
+        controls.addView(copyGpsBox);
         root.addView(controls, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -1161,7 +1171,7 @@ public class MainActivity extends Activity {
         if (out == null) {
             throw new IllegalStateException("Android no creó el archivo de salida");
         }
-        writeJpegWithPrintMetadata(output, out);
+        ExifGps.save(this, output, out, p.uri);
         if (output != cropView.bitmap) output.recycle();
 
         if (forceCopyForCurrentSave) {

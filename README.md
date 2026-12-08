@@ -47,6 +47,10 @@ La versión compilada incluida en el repositorio es:
 - Funciona completamente en local.
 - Version visible en pantalla.
 
+## Version 1.16
+
+- Los reencuadres copian las fechas EXIF disponibles. El control «Copiar GPS» permite desactivar la copia de ubicación; en Android 10 o superior requiere permiso.
+
 ## Version 1.15
 
 - Al iniciar la aplicación, la proporción `Libre` queda aplicada realmente desde el primer momento.
@@ -85,14 +89,14 @@ La versión compilada incluida en el repositorio es:
 ## Identidad Android
 
 - Paquete: `com.ricardo.collage`
-- Version code: `16`
-- Version name: `1.15`
+- Version code: `17`
+- Version name: `1.16`
 - Android mínimo: API 24
 - Target: API 34
 
 ## Compilar
 
-Requiere JDK, Android SDK, plataforma Android 34 o posterior y Build Tools 35.0.0.
+Compilación comprobada con JDK 21, Python 3, Android SDK plataforma 35 y Build Tools 36.0.0.
 
 ```bash
 export ANDROID_SDK_ROOT=/ruta/al/Android/Sdk
@@ -102,7 +106,7 @@ export ANDROID_SDK_ROOT=/ruta/al/Android/Sdk
 El APK se genera en:
 
 ```text
-build/collage.apk
+build/Collage-v1.16-unsigned.apk
 ```
 
-El APK publicado es una compilación de depuración firmada para instalación manual.
+El APK generado no está firmado; el script no crea claves ni instala la aplicación.
